@@ -1,5 +1,6 @@
 import AVFAudio
 import Foundation
+import os
 
 public enum TranscriptEvent: Sendable, Equatable {
     case partial(String)
@@ -43,6 +44,8 @@ public actor CaptionPipeline {
     private let transcriber: any Transcriber
     private let translators: any TranslatorFactory
     private let emit: @Sendable (CaptionPayload) -> Void
+    private let onSessionEnded: @Sendable (Error?) -> Void
+    private let log = Logger(subsystem: "com.yokomachi.g2captions", category: "pipeline")
 
     public private(set) var generation = 0
 
@@ -66,11 +69,13 @@ public actor CaptionPipeline {
 
     public init(
         transcriber: any Transcriber, translators: any TranslatorFactory,
-        emit: @escaping @Sendable (CaptionPayload) -> Void
+        emit: @escaping @Sendable (CaptionPayload) -> Void,
+        onSessionEnded: @escaping @Sendable (Error?) -> Void = { _ in }
     ) {
         self.transcriber = transcriber
         self.translators = translators
         self.emit = emit
+        self.onSessionEnded = onSessionEnded
     }
 
     public func start(settings: AppSettings) async throws {
@@ -84,28 +89,43 @@ public actor CaptionPipeline {
             // 訳せないときは原文を出す。
             newTranslator = try? await translators.make(source: settings.language)
             guard gen == generation else { return }
+            if newTranslator == nil {
+                log.error("translator unavailable; showing originals")
+            }
         }
 
-        let newSession = try await transcriber.makeSession(locale: settings.language.locale)
+        let newSession: any TranscriptionSession
+        do {
+            newSession = try await transcriber.makeSession(locale: settings.language.locale)
+        } catch {
+            // 別のstartやstopに追い越されていたら、その失敗はもう呼び出し側に関係がない。
+            guard gen == generation else { return }
+            log.error("transcription session could not start")
+            throw error
+        }
         guard gen == generation else {
             await newSession.finish()
             return
         }
         translator = newTranslator
         session = newSession
+        log.info("session started")
         reader = Task { [weak self] in
+            var failure: Error?
             do {
                 for try await event in newSession.events {
                     await self?.handle(event, generation: gen)
                 }
             } catch {
-                // 文字起こしの失敗はここで終える。字幕の文字はログに書かない。
+                failure = error
             }
+            await self?.sessionEnded(failure, generation: gen)
         }
     }
 
     public func stop() async {
         generation += 1
+        log.info("session stopped")
         await tearDown()
         emit(.empty)
     }
@@ -156,6 +176,20 @@ public actor CaptionPipeline {
 
     // MARK: - 内部
 
+    /// 文字起こしが自分から終わったときの後始末。stopやstartで終えたときは`generation`が違うので何もしない。
+    private func sessionEnded(_ error: Error?, generation gen: Int) async {
+        guard gen == generation else { return }
+        generation += 1
+        if error == nil {
+            log.info("session ended")
+        } else {
+            log.error("session ended with error")
+        }
+        await tearDown()
+        emit(.empty)
+        onSessionEnded(error)
+    }
+
     private func tearDown() async {
         let old = session
         session = nil
@@ -178,7 +212,11 @@ public actor CaptionPipeline {
         defer { drainingFinals = false }
         while !pendingFinals.isEmpty {
             let item = pendingFinals.removeFirst()
-            guard item.generation == generation, let translator else { continue }
+            guard item.generation == generation else { continue }
+            guard let translator else {
+                commit(item.text)
+                continue
+            }
             let translated = (try? await translator.translate(item.text)) ?? item.text
             guard item.generation == generation else { continue }
             commit(translated)
