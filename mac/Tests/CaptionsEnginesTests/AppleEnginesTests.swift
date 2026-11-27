@@ -54,6 +54,13 @@ private func runSay(_ arguments: [String]) throws -> Int32 {
     return process.terminationStatus
 }
 
+private func waitUntil(_ timeout: Duration, _ condition: () -> Bool) async throws {
+    let deadline = ContinuousClock.now + timeout
+    while !condition() && ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(50))
+    }
+}
+
 private final class EventRecorder: Sendable {
     private let store = Mutex<[TranscriptEvent]>([])
     var all: [TranscriptEvent] { store.withLock { $0 } }
@@ -71,70 +78,101 @@ private func startRecording(_ session: any TranscriptionSession) -> (EventRecord
     return (recorder, task)
 }
 
-@Test(.enabled { await speechAvailable(.en) })
-func transcribesSpokenEnglish() async throws {
-    let chunks = try spokenChunks(sentence)
-    let session = try await AppleTranscriber().makeSession(locale: SourceLanguage.en.locale)
-    let (recorder, reading) = startRecording(session)
+/// 音声のテストを並列に動かすと、アナライザーごとにモデルをコンパイルして一時領域の空きを使い切り、
+/// `No space left on device`で失敗することがある。1件ずつ実行する。
+@Suite(.serialized)
+struct AppleEnginesTests {
+    @Test(.enabled { await speechAvailable(.en) })
+    func transcribesSpokenEnglish() async throws {
+        let chunks = try spokenChunks(sentence)
+        let session = try await AppleTranscriber().makeSession(locale: SourceLanguage.en.locale)
+        let (recorder, reading) = startRecording(session)
 
-    for chunk in chunks { session.feed(chunk) }
-    await session.finish()
-    try await reading.value
+        for chunk in chunks { session.feed(chunk) }
+        await session.finish()
+        try await reading.value
 
-    let joined = recorder.finals.joined(separator: " ").lowercased()
-    #expect(joined.contains("joining today"), "finals: \(recorder.finals)")
-    #expect(!recorder.all.contains(.final("")) && !recorder.all.contains(.partial("")))
-}
+        let joined = recorder.finals.joined(separator: " ").lowercased()
+        #expect(joined.contains("joining today"), "finals: \(recorder.finals)")
+        #expect(!recorder.all.contains(.final("")) && !recorder.all.contains(.partial("")))
+    }
 
-@Test(.enabled { await speechAvailable(.en) })
-func flushFinalizesPendingPartial() async throws {
-    let chunks = try spokenChunks(sentence)
-    let session = try await AppleTranscriber().makeSession(locale: SourceLanguage.en.locale)
-    let (recorder, reading) = startRecording(session)
+    @Test(.enabled { await speechAvailable(.en) })
+    func flushFinalizesPendingPartial() async throws {
+        let chunks = try spokenChunks(sentence)
+        let session = try await AppleTranscriber().makeSession(locale: SourceLanguage.en.locale)
+        let (recorder, reading) = startRecording(session)
 
-    for chunk in chunks.prefix(chunks.count / 2) { session.feed(chunk) }
-    await session.flush()
+        for chunk in chunks.prefix(chunks.count / 2) { session.feed(chunk) }
+        // アナライザーが入力を読む前にflushすると、そこまでの音声が確定されずに終わることがある。
+        // パイプラインは音声が`silenceCommitAfter`だけ届かなかったときにflushするので、同じだけ待ってから呼ぶ。
+        try await Task.sleep(for: .seconds(Tuning.silenceCommitAfter))
+        await session.flush()
 
-    // finish()も途中の文を確定させるので、finishより前に.finalが届くことを確かめる。
-    let deadline = ContinuousClock.now + .seconds(10)
-    while recorder.finals.isEmpty && ContinuousClock.now < deadline {
+        // finish()も途中の文を確定させるので、finishより前に.finalが届くことを確かめる。
+        try await waitUntil(.seconds(30)) { !recorder.finals.isEmpty }
+        let finalsBeforeFinish = recorder.finals
+
+        await session.finish()
+        try await reading.value
+        #expect(!finalsBeforeFinish.isEmpty)
+    }
+
+    @Test(.enabled { await translationInstalled(.en) })
+    func translatesToJapanese() async throws {
+        let translator = try await AppleTranslatorFactory().make(source: .en)
+        let result = try await translator.translate(sentence)
+        let japanese = result.unicodeScalars.contains {
+            (0x3040...0x309F).contains($0.value) || (0x30A0...0x30FF).contains($0.value)
+                || (0x4E00...0x9FFF).contains($0.value)
+        }
+        #expect(japanese, "result: \(result)")
+    }
+
+    @Test(.enabled { await speechAvailable(.en) })
+    func finishTwiceIsSafe() async throws {
+        let chunks = try spokenChunks(sentence)
+        let session = try await AppleTranscriber().makeSession(locale: SourceLanguage.en.locale)
+        let (recorder, reading) = startRecording(session)
+
+        for chunk in chunks { session.feed(chunk) }
+        await session.finish()
+        try await reading.value
+        let eventsAfterFirst = recorder.all
+
+        // 2回目は何もしない。すぐに戻り、終わった後のfeedやflushも何も起こさない。
+        let start = ContinuousClock.now
+        await session.finish()
+        session.feed(chunks[0])
+        await session.flush()
+        await session.finish()
+        #expect(ContinuousClock.now - start < .seconds(1))
+        #expect(recorder.all == eventsAfterFirst)
+    }
+
+    @Test(.enabled { await speechAvailable(.en) })
+    func secondFinishWaitsForFirst() async throws {
+        let chunks = try spokenChunks(sentence)
+        let session = try await AppleTranscriber().makeSession(locale: SourceLanguage.en.locale)
+        let ended = Mutex(false)
+        let reading = Task {
+            for try await _ in session.events {}
+            ended.withLock { $0 = true }
+        }
+
+        for chunk in chunks { session.feed(chunk) }
+        let first = Task { await session.finish() }
+        // 1回目が始まってから2回目を呼ぶ。2回目は1回目が終わる（eventsが終わる）まで戻らない。
         try await Task.sleep(for: .milliseconds(50))
+        await session.finish()
+        // eventsを読むタスクが終わりを受け取るまでの少しの遅れだけを待つ。1回目の後始末は数秒かかる。
+        let deadline = ContinuousClock.now + .milliseconds(300)
+        while !ended.withLock({ $0 }) && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(ended.withLock { $0 })
+
+        await first.value
+        try await reading.value
     }
-    let finalsBeforeFinish = recorder.finals
-
-    await session.finish()
-    try await reading.value
-    #expect(!finalsBeforeFinish.isEmpty)
-}
-
-@Test(.enabled { await translationInstalled(.en) })
-func translatesToJapanese() async throws {
-    let translator = try await AppleTranslatorFactory().make(source: .en)
-    let result = try await translator.translate(sentence)
-    let japanese = result.unicodeScalars.contains {
-        (0x3040...0x309F).contains($0.value) || (0x30A0...0x30FF).contains($0.value)
-            || (0x4E00...0x9FFF).contains($0.value)
-    }
-    #expect(japanese, "result: \(result)")
-}
-
-@Test(.enabled { await speechAvailable(.en) })
-func finishTwiceIsSafe() async throws {
-    let chunks = try spokenChunks(sentence)
-    let session = try await AppleTranscriber().makeSession(locale: SourceLanguage.en.locale)
-    let (recorder, reading) = startRecording(session)
-
-    for chunk in chunks { session.feed(chunk) }
-    await session.finish()
-    try await reading.value
-    let eventsAfterFirst = recorder.all
-
-    // 2回目は何もしない。すぐに戻り、終わった後のfeedやflushも何も起こさない。
-    let start = ContinuousClock.now
-    await session.finish()
-    session.feed(chunks[0])
-    await session.flush()
-    await session.finish()
-    #expect(ContinuousClock.now - start < .seconds(1))
-    #expect(recorder.all == eventsAfterFirst)
 }

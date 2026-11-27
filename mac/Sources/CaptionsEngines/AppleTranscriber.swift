@@ -3,6 +3,9 @@ import CaptionsCore
 import Foundation
 import Speech
 import Synchronization
+import os
+
+private let log = Logger(subsystem: "com.yokomachi.g2captions", category: "transcriber")
 
 public enum AppleEngineError: Error {
     case audioFormatUnavailable
@@ -27,8 +30,9 @@ final class AppleTranscriptionSession: TranscriptionSession, @unchecked Sendable
     private let input: AsyncStream<AnalyzerInput>.Continuation
     private let reader: Task<Void, Never>
     /// 入力の形式が変わったら作り直す変換器。`feed`の中でだけ触る。
-    private let converter = Mutex<AVAudioConverter?>(nil)
-    private let finishing = Mutex(false)
+    private let conversion = Mutex(ConversionState())
+    /// 1回目の`finish()`の後始末。2回目以降はこれを待つだけにする。
+    private let finishing = Mutex<Task<Void, Never>?>(nil)
 
     static func start(locale: Locale) async throws -> AppleTranscriptionSession {
         let transcriber = SpeechTranscriber(locale: locale, preset: .progressiveTranscription)
@@ -88,46 +92,91 @@ final class AppleTranscriptionSession: TranscriptionSession, @unchecked Sendable
     func feed(_ chunk: AudioChunk) {
         let source = chunk.buffer
         guard source.frameLength > 0 else { return }
-        let converted: AVAudioPCMBuffer? = converter.withLock { converter in
-            if converter?.inputFormat != source.format {
-                converter = AVAudioConverter(from: source.format, to: analyzerFormat)
-            }
-            guard let converter else { return nil }
-            let ratio = analyzerFormat.sampleRate / source.format.sampleRate
-            let capacity = AVAudioFrameCount(Double(source.frameLength) * ratio) + 64
-            guard let output = AVAudioPCMBuffer(pcmFormat: analyzerFormat, frameCapacity: capacity) else {
-                return nil
-            }
-            let pending = PendingInput(source)
-            let status = converter.convert(to: output, error: nil) { _, inputStatus in
-                guard let buffer = pending.take() else {
-                    inputStatus.pointee = .noDataNow
-                    return nil
-                }
-                inputStatus.pointee = .haveData
-                return buffer
-            }
-            guard status != .error, output.frameLength > 0 else { return nil }
-            return output
+        let (converted, newFailure) = conversion.withLock { state in
+            state.convert(source, to: analyzerFormat)
+        }
+        // feedは高い頻度で呼ばれるので、失敗は形式か状態が変わったときだけ1回書く。
+        switch newFailure {
+        case .converterUnavailable: log.error("audio converter unavailable; dropping audio")
+        case .conversionFailed: log.error("audio conversion failed; dropping audio")
+        case nil: break
         }
         if let converted {
-            input.yield(AnalyzerInput(buffer: converted))
+            input.yield(converted)
         }
     }
 
     func flush() async {
-        try? await analyzer.finalize(through: nil)
+        do {
+            try await analyzer.finalize(through: nil)
+        } catch {
+            log.error("finalize failed: \(error.localizedDescription, privacy: .private)")
+        }
     }
 
-    /// 2回目以降は何もしない。パイプラインは自分から終わったセッションにも`finish()`を呼ぶ。
+    /// 2回目以降は1回目の後始末が終わるのを待つだけにする。パイプラインは自分から終わったセッションにも`finish()`を呼ぶ。
     func finish() async {
-        guard finishing.withLock({ finishing in
-            defer { finishing = true }
-            return !finishing
-        }) else { return }
-        input.finish()
-        try? await analyzer.finalizeAndFinishThroughEndOfInput()
-        await reader.value
+        let task = finishing.withLock { task in
+            if let task { return task }
+            let created = Task {
+                self.input.finish()
+                do {
+                    try await self.analyzer.finalizeAndFinishThroughEndOfInput()
+                } catch {
+                    log.error("finalize and finish failed: \(error.localizedDescription, privacy: .private)")
+                }
+                await self.reader.value
+            }
+            task = created
+            return created
+        }
+        await task.value
+    }
+}
+
+private enum ConversionFailure: Sendable {
+    case converterUnavailable
+    case conversionFailed
+}
+
+/// 変換器と、最後に起きた失敗。失敗が続く間は同じ失敗を二度知らせない。
+private struct ConversionState {
+    private var converter: AVAudioConverter?
+    private var inputFormat: AVAudioFormat?
+    private var failure: ConversionFailure?
+
+    /// 変換した入力と、新しく起きた失敗を返す。ロックの外へ出すのでSendableな`AnalyzerInput`で包む。
+    mutating func convert(
+        _ source: AVAudioPCMBuffer, to format: AVAudioFormat
+    ) -> (AnalyzerInput?, ConversionFailure?) {
+        if inputFormat != source.format {
+            inputFormat = source.format
+            converter = AVAudioConverter(from: source.format, to: format)
+            failure = nil
+        }
+        guard let converter else { return (nil, report(.converterUnavailable)) }
+        let ratio = format.sampleRate / source.format.sampleRate
+        let capacity = AVAudioFrameCount(Double(source.frameLength) * ratio) + 64
+        guard let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else {
+            return (nil, report(.conversionFailed))
+        }
+        let pending = PendingInput(source)
+        let status = converter.convert(to: output, error: nil) { _, inputStatus in
+            guard let buffer = pending.take() else {
+                inputStatus.pointee = .noDataNow
+                return nil
+            }
+            inputStatus.pointee = .haveData
+            return buffer
+        }
+        if status == .error { return (nil, report(.conversionFailed)) }
+        failure = nil
+        return (output.frameLength > 0 ? AnalyzerInput(buffer: output) : nil, nil)
+    }
+
+    private mutating func report(_ new: ConversionFailure) -> ConversionFailure? {
+        defer { failure = new }
+        return failure == new ? nil : new
     }
 }
 
