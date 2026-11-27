@@ -6,7 +6,6 @@ import Foundation
 public struct AudioProcess: Sendable, Hashable {
     public let bundleID: String
     public let name: String
-    public let objectID: AudioObjectID
 }
 
 public enum AudioProcesses {
@@ -21,10 +20,10 @@ public enum AudioProcesses {
         let objectIDs: [AudioObjectID] =
             CoreAudioProperty.array(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList)
             ?? []
-        let clients: [(bundleID: String, objectID: AudioObjectID, pid: pid_t?)] = objectIDs.compactMap { id in
+        let clients: [(bundleID: String, pid: pid_t?)] = objectIDs.compactMap { id in
             guard let bundleID = CoreAudioProperty.string(id, kAudioProcessPropertyBundleID), !bundleID.isEmpty
             else { return nil }
-            return (bundleID, id, CoreAudioProperty.value(id, kAudioProcessPropertyPID, pid_t(0)))
+            return (bundleID, CoreAudioProperty.value(id, kAudioProcessPropertyPID, pid_t(0)))
         }
 
         let running = NSWorkspace.shared.runningApplications
@@ -32,7 +31,7 @@ public enum AudioProcesses {
         let candidates = Set(clients.map(\.bundleID) + apps)
 
         var result: [String: AudioProcess] = [:]
-        // 短いIDから見て、アプリ本体のプロセスがあればそれを`objectID`にする。
+        // 短いIDから見て、アプリ本体のプロセスがあればその名前を使う。
         for client in clients.sorted(by: { $0.bundleID.count < $1.bundleID.count }) {
             let app = owner(of: client.bundleID, among: candidates)
             if result[app] != nil { continue }
@@ -40,7 +39,7 @@ public enum AudioProcesses {
                 running.first { $0.bundleIdentifier == app }?.localizedName
                 ?? client.pid.flatMap { NSRunningApplication(processIdentifier: $0)?.localizedName }
                 ?? app
-            result[app] = AudioProcess(bundleID: app, name: name, objectID: client.objectID)
+            result[app] = AudioProcess(bundleID: app, name: name)
         }
         return result.values.sorted {
             $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
