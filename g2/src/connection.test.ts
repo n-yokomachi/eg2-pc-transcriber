@@ -11,7 +11,12 @@ class FakeWS {
   onmessage: ((e: { data: unknown }) => void) | null = null
   onclose: (() => void) | null = null
   onerror: (() => void) | null = null
+  static throwNext = false
   constructor(public url: string) {
+    if (FakeWS.throwNext) {
+      FakeWS.throwNext = false
+      throw new Error('boom')
+    }
     FakeWS.instances.push(this)
   }
   send(s: string) {
@@ -113,8 +118,35 @@ describe('Connection', () => {
     expect(timers[0].cleared).toBe(true)
     expect(statuses[statuses.length - 1]).toBe('closed')
     const n = FakeWS.instances.length
+    timers[0].fn()
     expect(FakeWS.instances.length).toBe(n)
     expect(timers.length).toBe(1)
+  })
+
+  it('ignores events from a stale socket after stop()', () => {
+    const { conn, timers, states, statuses } = setup()
+    conn.start()
+    const ws = last()
+    ws.open()
+    const { onmessage, onclose } = ws
+    conn.stop()
+    const count = statuses.length
+    onmessage?.({ data: JSON.stringify(state) })
+    onclose?.()
+    expect(states).toEqual([])
+    expect(statuses.length).toBe(count)
+    expect(timers.length).toBe(0)
+  })
+
+  it('schedules a reconnect when the WebSocket constructor throws', () => {
+    const { conn, timers, statuses, fire } = setup()
+    FakeWS.throwNext = true
+    conn.start()
+    expect(statuses).toEqual(['connecting', 'closed'])
+    expect(timers.map((t) => t.ms)).toEqual([1000])
+    fire()
+    expect(FakeWS.instances.length).toBe(1)
+    expect(statuses[statuses.length - 1]).toBe('connecting')
   })
 
   it('stop() while open closes without reconnecting; send drops when not open', () => {

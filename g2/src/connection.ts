@@ -54,10 +54,24 @@ export class Connection {
     if (this.ws && this.ws.readyState === this.WS.OPEN) this.ws.send(raw)
   }
 
+  private scheduleReconnect(): void {
+    const ms = BACKOFF_MS[Math.min(this.attempt, BACKOFF_MS.length - 1)]
+    this.attempt++
+    this.timer = this.setTimer(() => this.connect(), ms)
+  }
+
   private connect(): void {
+    if (this.stopped) return
     this.timer = null
     this.opts.onStatus('connecting')
-    const ws = new this.WS(this.opts.url)
+    let ws: WebSocket
+    try {
+      ws = new this.WS(this.opts.url)
+    } catch {
+      this.opts.onStatus('closed')
+      this.scheduleReconnect()
+      return
+    }
     this.ws = ws
     ws.onopen = () => {
       if (this.ws !== ws) return
@@ -77,9 +91,7 @@ export class Connection {
       this.ws = null
       this.opts.onStatus('closed')
       if (this.stopped) return
-      const ms = BACKOFF_MS[Math.min(this.attempt, BACKOFF_MS.length - 1)]
-      this.attempt++
-      this.timer = this.setTimer(() => this.connect(), ms)
+      this.scheduleReconnect()
     }
     ws.onerror = () => {}
   }
