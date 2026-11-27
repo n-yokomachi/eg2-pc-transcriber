@@ -1,4 +1,5 @@
 import type { Display, Language, StateMsg } from '../protocol'
+import type { PhoneStatus } from './link'
 
 export type Status = 'connecting' | 'open' | 'closed'
 
@@ -8,14 +9,15 @@ export interface PhoneHandlers {
 }
 
 export interface PhoneUi {
-  setStatus(s: Status): void
+  setStatus(s: PhoneStatus): void
   setState(s: StateMsg): void
 }
 
-const STATUS_TEXT: Record<Status, string> = {
+const STATUS_TEXT: Record<PhoneStatus, string> = {
   connecting: '接続中',
-  open: '接続しました',
+  connected: '接続しました',
   closed: '切断されました',
+  rejected: '接続できません。トークンを確認してください',
 }
 
 export function mountPhoneUi(token: string, h: PhoneHandlers): PhoneUi {

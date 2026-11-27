@@ -1,7 +1,7 @@
 import { OsEventTypeList, type EvenHubEvent } from '@evenrealities/even_hub_sdk'
 import { describe, expect, test } from 'vitest'
 import type { CaptionMsg, StateMsg } from '../protocol'
-import { GlassesRenderer, eventTypeOf, screenFor, type GlassesBridge, type Screen } from './render'
+import { GlassesRenderer, STOPPED_GRACE_MS, eventTypeOf, screenFor, type GlassesBridge, type Screen } from './render'
 
 const state: StateMsg = { type: 'state', language: 'en', display: 'translated', running: true, paused: false }
 const emptyCaption: CaptionMsg = { type: 'caption', final: [], partial: '' }
@@ -40,6 +40,22 @@ describe('screenFor', () => {
   test('disconnected shows message', () => {
     expect(screenFor(null, emptyCaption, 'closed').final).toBe('Macに接続していません')
     expect(screenFor(state, cap, 'connecting').final).toBe('Macに接続していません')
+  })
+  test('open without state is not connected yet', () => {
+    expect(screenFor(null, cap, 'open')).toEqual({ final: 'Macに接続していません', partial: '' })
+  })
+  test('stopped on Mac shows message only after the grace period', () => {
+    const stopped = { ...state, running: false }
+    expect(screenFor(stopped, cap, 'open', STOPPED_GRACE_MS - 1)).toEqual({ final: 'a\nb', partial: 'c' })
+    expect(screenFor(stopped, cap, 'open', STOPPED_GRACE_MS)).toEqual({ final: 'Macで停止中', partial: '' })
+    expect(screenFor(stopped, cap, 'open')).toEqual({ final: 'a\nb', partial: 'c' })
+  })
+  test('paused wins over stopped', () => {
+    const paused = { ...state, running: false, paused: true }
+    expect(screenFor(paused, cap, 'open', STOPPED_GRACE_MS).final).toBe('一時停止中（タップで再開）')
+  })
+  test('running ignores the stopped time', () => {
+    expect(screenFor(state, cap, 'open', STOPPED_GRACE_MS)).toEqual({ final: 'a\nb', partial: 'c' })
   })
   test('paused shows hint', () => {
     expect(screenFor({ ...state, paused: true }, cap, 'open').final).toBe('一時停止中（タップで再開）')

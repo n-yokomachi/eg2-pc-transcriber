@@ -14,14 +14,23 @@ export type GlassesBridge = Pick<EvenAppBridge, 'createStartUpPageContainer' | '
 
 const DISCONNECTED = 'Macに接続していません'
 const PAUSED = '一時停止中（タップで再開）'
+const STOPPED = 'Macで停止中'
+/** 接続の直後は running が false でも少し待ってから停止中と出す（ミリ秒） */
+export const STOPPED_GRACE_MS = 3000
 
+/**
+ * state が届くまではトークンが通ったか分からないので、未接続として出す。
+ * stoppedForMs は running が false になってからの時間（ミリ秒）。
+ */
 export function screenFor(
   state: StateMsg | null,
   caption: CaptionMsg,
   status: 'connecting' | 'open' | 'closed',
+  stoppedForMs = 0,
 ): Screen {
-  if (status !== 'open') return { final: DISCONNECTED, partial: '' }
-  if (state?.paused) return { final: PAUSED, partial: '' }
+  if (status !== 'open' || !state) return { final: DISCONNECTED, partial: '' }
+  if (state.paused) return { final: PAUSED, partial: '' }
+  if (!state.running && stoppedForMs >= STOPPED_GRACE_MS) return { final: STOPPED, partial: '' }
   return {
     final: fitTail(caption.final.join('\n'), FINAL_BOX.innerWidth, FINAL_BOX.maxLines),
     partial: fitTail(caption.partial, PARTIAL_BOX.innerWidth, PARTIAL_BOX.maxLines),
