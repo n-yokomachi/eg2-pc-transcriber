@@ -11,8 +11,8 @@ export interface Box {
 
 const SCREEN_WIDTH = 576
 const SCREEN_HEIGHT = 288
-const BORDER = 1
-const PADDING = 8
+export const BORDER = 1
+export const PADDING = 8
 const INSET = BORDER + PADDING
 // measureTextWrap の height から求めた1行の高さ（実測 27px）
 const LINE_HEIGHT = measureTextWrap('あ', SCREEN_WIDTH).height

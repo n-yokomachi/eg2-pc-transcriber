@@ -7,7 +7,7 @@ import {
   type EvenHubEvent,
 } from '@evenrealities/even_hub_sdk'
 import type { CaptionMsg, StateMsg } from '../protocol'
-import { FINAL_BOX, PARTIAL_BOX, fitTail, type Box } from './layout'
+import { BORDER, FINAL_BOX, PADDING, PARTIAL_BOX, fitTail, type Box } from './layout'
 
 export type Screen = { final: string; partial: string }
 export type GlassesBridge = Pick<EvenAppBridge, 'createStartUpPageContainer' | 'textContainerUpgrade'>
@@ -28,9 +28,9 @@ export function screenFor(
   }
 }
 
-/** タップは textEvent か sysEvent（eventType の省略は CLICK_EVENT）で届く */
+/** タップは textEvent か sysEvent で届く。eventType の省略は PB の既定値の CLICK_EVENT */
 export function eventTypeOf(ev: EvenHubEvent): OsEventTypeList | undefined {
-  if (typeof ev.textEvent?.eventType === 'number') return ev.textEvent.eventType
+  if (ev.textEvent) return ev.textEvent.eventType ?? OsEventTypeList.CLICK_EVENT
   if (ev.sysEvent) return ev.sysEvent.eventType ?? OsEventTypeList.CLICK_EVENT
   return undefined
 }
@@ -41,16 +41,16 @@ const SLOTS: Slot[] = [
   { id: 2, name: 'partial' },
 ]
 
-// layout.ts の INSET（枠 1 + 余白 8）と同じ値で箱を作る
+// layout.ts が行数を求めたときと同じ枠と余白で箱を作る
 const container = (box: Box, id: number, name: string, textColor: number, isEventCapture: number) =>
   new TextContainerProperty({
     xPosition: box.x,
     yPosition: box.y,
     width: box.width,
     height: box.height,
-    borderWidth: 1,
+    borderWidth: BORDER,
     borderColor: 0,
-    paddingLength: 8,
+    paddingLength: PADDING,
     containerID: id,
     containerName: name,
     textColor,
@@ -89,7 +89,8 @@ export class GlassesRenderer {
       const s = this.next
       this.next = null
       const changed = SLOTS.filter((slot) => this.sent[slot.name] !== s[slot.name])
-      await Promise.all(changed.map((slot) => this.upgrade(slot, s[slot.name])))
+      // ブリッジへは1つずつ送る
+      for (const slot of changed) await this.upgrade(slot, s[slot.name])
     }
     this.sending = false
   }

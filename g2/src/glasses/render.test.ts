@@ -94,7 +94,23 @@ describe('GlassesRenderer', () => {
   })
 })
 
+describe('GlassesRenderer sends one container at a time', () => {
+  test('the second upgrade waits for the first', async () => {
+    const f = fakeBridge(false)
+    const r = new GlassesRenderer(f.bridge)
+    await r.init()
+    r.show({ final: 'A', partial: 'B' })
+    await f.flush()
+    expect(f.upgrades.map((u) => u.content)).toEqual(['A'])
+    await f.release()
+    expect(f.upgrades.map((u) => u.content)).toEqual(['A', 'B'])
+  })
+})
+
 describe('eventTypeOf', () => {
+  test('textEvent without eventType is a tap', () => {
+    expect(eventTypeOf({ textEvent: { containerID: 1 } } as EvenHubEvent)).toBe(OsEventTypeList.CLICK_EVENT)
+  })
   test('tap arrives as textEvent or sysEvent', () => {
     expect(eventTypeOf({ textEvent: { eventType: 0 } } as EvenHubEvent)).toBe(OsEventTypeList.CLICK_EVENT)
     expect(eventTypeOf({ sysEvent: {} } as EvenHubEvent)).toBe(OsEventTypeList.CLICK_EVENT)

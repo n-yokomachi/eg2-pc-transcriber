@@ -15,14 +15,17 @@ window.addEventListener('unhandledrejection', (e) => e.preventDefault())
 
 const bridge = await waitForEvenAppBridge()
 const renderer = new GlassesRenderer(bridge)
-await renderer.init()
 
 let state: StateMsg | null = null
 let caption: CaptionMsg = EMPTY_CAPTION
 let status: Status = 'closed'
 let conn: Connection | null = null
 
-const redraw = () => renderer.show(screenFor(state, caption, status))
+// createStartUpPageContainer が終わるまでグラスには送らない
+let glassesReady = false
+const redraw = () => {
+  if (glassesReady) renderer.show(screenFor(state, caption, status))
+}
 
 const token = ((await bridge.getLocalStorage(TOKEN_KEY).catch(() => '')) ?? '').trim()
 
@@ -33,6 +36,14 @@ const phone = mountPhoneUi(token, {
   },
   onSettings: (language, display) => conn?.send(setSettingsMsg(language, display)),
 })
+
+// スマホの画面を先に出し、グラスの初期化が失敗してもトークンを入力できるようにする
+await renderer.init().then(
+  () => {
+    glassesReady = true
+  },
+  () => {},
+)
 
 function setStatus(s: Status): void {
   status = s
@@ -92,3 +103,4 @@ bridge.onEvenHubEvent((ev) => {
 })
 
 connect(token)
+redraw()
