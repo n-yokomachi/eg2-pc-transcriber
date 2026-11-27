@@ -2,3 +2,5 @@
 mac/build/
 .DS_Store
 node_modules/
+dist/
+*.ehpk
