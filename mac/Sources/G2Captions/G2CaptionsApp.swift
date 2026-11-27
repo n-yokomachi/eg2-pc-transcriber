@@ -25,7 +25,6 @@ struct G2CaptionsApp: App {
     /// 同梱のメニューバー用画像。`swift run` など同梱されない環境では nil。
     private static func menuBarImage() -> NSImage? {
         guard let image = Bundle.main.image(forResource: "MenuBarIcon") else { return nil }
-        image.size = NSSize(width: 18, height: 18)
         image.isTemplate = true
         return image
     }
