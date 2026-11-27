@@ -346,3 +346,20 @@ func notReachableFromLANAddress() async throws {
     await #expect(throws: (any Error).self) { try await second.start() }
     #expect(second.port == nil)
 }
+
+@Test func stoppedServerDoesNotStart() async throws {
+    let server = CaptionServer(port: 0, token: { rightToken })
+    server.stop()
+    await #expect(throws: CancellationError.self) { try await server.start() }
+    #expect(server.port == nil)
+}
+
+@Test func stopDuringStartKeepsServerStopped() async throws {
+    for _ in 0..<20 {
+        let server = CaptionServer(port: 0, token: { rightToken })
+        let starting = Task { try await server.start() }
+        server.stop()
+        await #expect(throws: CancellationError.self) { try await starting.value }
+        #expect(server.port == nil)
+    }
+}

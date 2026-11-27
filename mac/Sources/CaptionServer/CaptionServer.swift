@@ -22,6 +22,8 @@ public final class CaptionServer: @unchecked Sendable {
     private let logger = Logger(subsystem: "com.yokomachi.g2captions", category: "server")
     private let callbacks = Mutex(Callbacks())
     private let listeningPort = Mutex<UInt16?>(nil)
+    /// `stop()`で立てる。立ったあとは`start()`の待ち受けを始めない
+    private let stopped = Mutex(false)
 
     // ここから下は queue の上だけで触る
     private var listener: NWListener?
@@ -56,7 +58,9 @@ public final class CaptionServer: @unchecked Sendable {
 
     // MARK: - 待ち受け
 
+    /// 待ち受けを始める。`stop()`のあとは、`stop()`が`start()`より先でも後でも CancellationError で終わる
     public func start() async throws {
+        guard !stopped.withLock({ $0 }) else { throw CancellationError() }
         let ws = NWProtocolWebSocket.Options()
         ws.autoReplyPing = true
         ws.maximumMessageSize = Tuning.maxMessageBytes
@@ -68,6 +72,11 @@ public final class CaptionServer: @unchecked Sendable {
 
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             queue.async { [self] in
+                // stop() がこのブロックより先に走っていたら待ち受けを始めない
+                guard !stopped.withLock({ $0 }) else {
+                    cont.resume(throwing: CancellationError())
+                    return
+                }
                 self.listener?.cancel()
                 self.listener = listener
                 startContinuation?.resume(throwing: CancellationError())
@@ -84,10 +93,12 @@ public final class CaptionServer: @unchecked Sendable {
         }
     }
 
-    /// 待ち受けと全接続を同期的に止める。サーバーのキューの上で同期するので、コールバックの中から stop を呼ばない
+    /// 待ち受けと全接続を同期的に止める。止めたサーバーは再び開始しない。
+    /// サーバーのキューの上で同期するので、コールバックの中から stop を呼ばない
     public func stop() {
         dispatchPrecondition(condition: .notOnQueue(queue))
         queue.sync {
+            stopped.withLock { $0 = true }
             listener?.cancel()
             listener = nil
             listeningPort.withLock { $0 = nil }
