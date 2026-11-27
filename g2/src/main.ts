@@ -36,7 +36,10 @@ const redraw = () => {
   renderer.show(screenFor(state, caption, status, stoppedFor))
 }
 
-const token = ((await bridge.getLocalStorage(TOKEN_KEY).catch(() => '')) ?? '').trim()
+const savedToken = ((await bridge.getLocalStorage(TOKEN_KEY).catch(() => '')) ?? '').trim()
+// シミュレーターではトークンを入力しづらいので、開発用サーバーで動かすときだけ .env.development.local の値を使う。
+// ビルドした配布用の版では import.meta.env.DEV が false になり、この値は使われない。
+const token = savedToken || (import.meta.env.DEV ? (import.meta.env.VITE_DEV_TOKEN ?? '').trim() : '')
 
 const phone = mountPhoneUi(token, {
   onToken: (t) => {
