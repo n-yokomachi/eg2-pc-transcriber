@@ -24,6 +24,44 @@ private let manual = ProcessInfo.processInfo.environment["G2C_MANUAL"] == "1"
         #expect(AudioProcesses.tapBundleIDs(for: "us.zoom.xos").contains("us.zoom.xos"))
     }
 
+    @Test func helperGroupsUnderApp() {
+        let candidates: Set = ["com.google.Chrome", "com.google.Chrome.helper", "com.apple.Safari"]
+        #expect(AudioProcesses.owner(of: "com.google.Chrome.helper", among: candidates) == "com.google.Chrome")
+        #expect(AudioProcesses.owner(of: "com.google.Chrome", among: candidates) == "com.google.Chrome")
+        #expect(AudioProcesses.owner(of: "com.google.ChromeX", among: candidates) == "com.google.ChromeX")
+    }
+
+    @Test func copyTapTakesTapStreamAfterMicrophone() throws {
+        let format = try #require(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 2, interleaved: true))
+        let frames = 4
+        var mic = [Float](repeating: 0.5, count: frames)
+        var tap = (0..<frames * 2).map { Float($0) / 10 }
+        let copied = try mic.withUnsafeMutableBytes { micBytes in
+            try tap.withUnsafeMutableBytes { tapBytes in
+                let list = AudioBufferList.allocate(maximumBuffers: 2)
+                defer { free(list.unsafeMutablePointer) }
+                list[0] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(micBytes.count), mData: micBytes.baseAddress)
+                list[1] = AudioBuffer(mNumberChannels: 2, mDataByteSize: UInt32(tapBytes.count), mData: tapBytes.baseAddress)
+                return try #require(SystemAudioCapture.copyTap(from: list, format: format))
+            }
+        }
+        #expect(copied.frameLength == AVAudioFrameCount(frames))
+        let samples = UnsafeBufferPointer(start: try #require(copied.floatChannelData)[0], count: frames * 2)
+        #expect(Array(samples) == tap)
+    }
+
+    @Test func copyTapRejectsMismatchedStream() throws {
+        let format = try #require(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 2, interleaved: true))
+        var mic = [Float](repeating: 0.5, count: 4)
+        let copied = mic.withUnsafeMutableBytes { micBytes in
+            let list = AudioBufferList.allocate(maximumBuffers: 1)
+            defer { free(list.unsafeMutablePointer) }
+            list[0] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(micBytes.count), mData: micBytes.baseAddress)
+            return SystemAudioCapture.copyTap(from: list, format: format)
+        }
+        #expect(copied == nil)
+    }
+
     @Test(.enabled(if: manual))
     func allAudioCapturesAfplay() async throws {
         let peak = try await peakWhilePlaying(target: .allAudio)
@@ -44,14 +82,13 @@ private func peakWhilePlaying(target: CaptureTarget) async throws -> Float {
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: dir) }
     let url = dir.appendingPathComponent("speech.aiff")
-    #expect(
-        try run(
-            "/usr/bin/say",
-            ["-o", url.path, "This is a test of the system audio capture. It keeps talking for a while."])
-            == 0)
+    let said = try run(
+        "/usr/bin/say", ["-o", url.path, "This is a test of the system audio capture. It keeps talking for a while."])
+    try #require(said == 0)
 
     let capture = SystemAudioCapture(target: target)
     let stream = try capture.start()
+    defer { capture.stop() }
     let reading = Task {
         var peak: Float = 0
         for await item in stream { peak = max(peak, absolutePeak(item.chunk.buffer)) }

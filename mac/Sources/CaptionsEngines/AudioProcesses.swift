@@ -30,16 +30,11 @@ public enum AudioProcesses {
         let running = NSWorkspace.shared.runningApplications
         let apps = running.filter { $0.activationPolicy == .regular }.compactMap(\.bundleIdentifier)
         let candidates = Set(clients.map(\.bundleID) + apps)
-        func owner(of bundleID: String) -> String {
-            candidates
-                .filter { bundleID.hasPrefix($0 + ".") }
-                .min { $0.count < $1.count } ?? bundleID
-        }
 
         var result: [String: AudioProcess] = [:]
         // 短いIDから見て、アプリ本体のプロセスがあればそれを`objectID`にする。
         for client in clients.sorted(by: { $0.bundleID.count < $1.bundleID.count }) {
-            let app = owner(of: client.bundleID)
+            let app = owner(of: client.bundleID, among: candidates)
             if result[app] != nil { continue }
             let name =
                 running.first { $0.bundleIdentifier == app }?.localizedName
@@ -50,6 +45,13 @@ public enum AudioProcesses {
         return result.values.sorted {
             $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
         }
+    }
+
+    /// `bundleID`が`<候補>.`で始まる候補のうち最も短いものを返す。なければ`bundleID`自身を返す。
+    static func owner(of bundleID: String, among candidates: Set<String>) -> String {
+        candidates
+            .filter { bundleID.hasPrefix($0 + ".") }
+            .min { $0.count < $1.count } ?? bundleID
     }
 
     /// 選んだアプリと、そのアプリの音声を出すプロセスの`bundleID`を返す。起動中かどうかには依らない。
