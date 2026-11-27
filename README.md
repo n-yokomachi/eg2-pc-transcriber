@@ -26,13 +26,25 @@ Macのアプリは`127.0.0.1:8790`で待ち受けます。Tailscaleから届く�
 tailscale serve --bg --https=443 http://127.0.0.1:8790
 ```
 
-G2のアプリを作ってアップロードします。接続先はMacのTailscaleのホスト名です。`g2/src/main.ts`の`WS_URL`と`g2/app.json`の`whitelist`を自分のMacのホスト名に合わせてから作ります。
+G2のアプリはMacのTailscaleのホスト名につなぎます。自分のMacのホスト名はMacのアプリの設定画面の「接続」の「接続先」に出ます。ターミナルでは`tailscale status --json`の`Self.DNSName`で調べられます。末尾のドットは除きます。
+
+```sh
+/Applications/Tailscale.app/Contents/MacOS/Tailscale status --json | grep -m1 '"DNSName"'
+```
+
+調べたホスト名を`g2/.env.local`に書きます。`https://`や`wss://`は付けません。このファイルはgitに入りません。
+
+```sh
+echo 'VITE_MAC_HOST=my-mac.tailXXXX.ts.net' > g2/.env.local
+```
+
+G2のアプリを作ります。`npm run build`はこの値を接続先として埋め込みます。`npm run pack`は`app.template.json`からEven Hubの許可リストにこの値を入れた`app.json`を作り、パッケージにまとめます。`VITE_MAC_HOST`がなければどちらも止まります。
 
 ```sh
 cd g2
 npm install
 npm run build
-npm run pack      # g2-captions.ehpk を作る
+npm run pack      # app.json と g2-captions.ehpk を作る
 ```
 
 初回だけEven Hubにログインしてアプリを作ります。`login`はパスワードを聞くので、ターミナルで手で実行します。`create`では`--name`と`--tagline`が必須です。
@@ -42,7 +54,7 @@ npx evenhub login
 npx evenhub create g2-captions.ehpk --name "G2 Captions" --tagline "Macの音声をG2に字幕で出す"
 ```
 
-2回目以降は`app.json`の`version`を上げてから`npm run build`と`npm run pack`をやり直し、新しい版をアップロードします。同じ版はアップロードできません。
+2回目以降は`app.template.json`の`version`を上げてから`npm run build`と`npm run pack`をやり直し、新しい版をアップロードします。同じ版はアップロードできません。
 
 ```sh
 npx evenhub upload g2-captions.ehpk -m "変更内容"
