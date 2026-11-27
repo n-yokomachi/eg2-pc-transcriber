@@ -313,7 +313,10 @@ final class AppController: ObservableObject {
             for action in actions {
                 switch action {
                 case .stop: await controller.stopRunning()
-                case .start: await controller.startRunning()
+                case .start:
+                    // `.stop`を待つ間に一時停止や切断が起きていたら始めない。
+                    guard controller.policy.shouldRun, controller.run == nil else { return }
+                    await controller.startRunning()
                 }
             }
         }
