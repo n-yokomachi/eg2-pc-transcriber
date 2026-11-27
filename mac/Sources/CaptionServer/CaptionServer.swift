@@ -84,7 +84,9 @@ public final class CaptionServer: @unchecked Sendable {
         }
     }
 
+    /// 待ち受けと全接続を同期的に止める。サーバーのキューの上で同期するので、コールバックの中から stop を呼ばない
     public func stop() {
+        dispatchPrecondition(condition: .notOnQueue(queue))
         queue.sync {
             listener?.cancel()
             listener = nil
@@ -134,6 +136,10 @@ public final class CaptionServer: @unchecked Sendable {
     }
 
     private func accept(_ connection: NWConnection) {
+        guard listener != nil else {
+            connection.cancel()
+            return
+        }
         guard pending.count < Tuning.maxPendingConnections else {
             logger.info("rejected: too many pending connections")
             connection.cancel()
@@ -168,6 +174,11 @@ public final class CaptionServer: @unchecked Sendable {
     private func receive(on connection: NWConnection) {
         connection.receiveMessage { [weak self, weak connection] content, context, _, error in
             guard let self, let connection else { return }
+            // 帳簿から外したあとに残っていた受信は捨てる
+            guard self.isTracked(connection) else {
+                connection.cancel()
+                return
+            }
             guard error == nil else {
                 self.close(connection)
                 return
@@ -215,6 +226,7 @@ public final class CaptionServer: @unchecked Sendable {
             for m in initialMessages?() ?? [] { send(m.encoded(), on: connection) }
             return true
         }
+        guard authenticated[id] != nil else { return false }
         switch message {
         case .hello:
             return false
@@ -270,14 +282,20 @@ public final class CaptionServer: @unchecked Sendable {
         }
     }
 
+    private func isTracked(_ connection: NWConnection) -> Bool {
+        let id = ObjectIdentifier(connection)
+        return pending[id] != nil || authenticated[id] != nil
+    }
+
     private func notifyCount() {
         onAuthenticatedCountChanged?(authenticated.count)
     }
 
-    /// 長さと全バイトを最後まで比べる。途中で打ち切らないので一致した位置が時間から漏れない
-    static func tokensMatch(_ a: String, _ b: String) -> Bool {
-        let x = Array(a.utf8)
-        let y = Array(b.utf8)
+    /// 長さと全バイトを最後まで比べる。途中で打ち切らないので一致した位置が時間から漏れない。期待するトークンが空なら常に一致しない
+    static func tokensMatch(_ given: String, _ expected: String) -> Bool {
+        let x = Array(given.utf8)
+        let y = Array(expected.utf8)
+        guard !y.isEmpty else { return false }
         var diff: UInt8 = x.count == y.count ? 0 : 1
         for i in 0..<max(x.count, y.count) {
             let p = i < x.count ? x[i] : 0

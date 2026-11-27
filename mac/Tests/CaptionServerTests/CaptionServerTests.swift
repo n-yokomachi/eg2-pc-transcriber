@@ -32,8 +32,15 @@ private struct Harness {
     let controls: Recorder<ClientMessage>
 }
 
-private func makeServer() async throws -> Harness {
-    let server = CaptionServer(port: 0, token: { rightToken })
+/// テスト専用のセッション。共有のセッションの同時接続の上限に当たらないようにする
+private let session: URLSession = {
+    let config = URLSessionConfiguration.ephemeral
+    config.httpMaximumConnectionsPerHost = 64
+    return URLSession(configuration: config)
+}()
+
+private func makeServer(token: String = rightToken) async throws -> Harness {
+    let server = CaptionServer(port: 0, token: { token })
     let counts = Recorder<Int>()
     let controls = Recorder<ClientMessage>()
     server.onAuthenticatedCountChanged = { counts.append($0) }
@@ -45,7 +52,7 @@ private func makeServer() async throws -> Harness {
 }
 
 private func connect(host: String = "127.0.0.1", port: UInt16) -> URLSessionWebSocketTask {
-    let task = URLSession.shared.webSocketTask(with: URL(string: "ws://\(host):\(port)")!)
+    let task = session.webSocketTask(with: URL(string: "ws://\(host):\(port)")!)
     task.resume()
     return task
 }
@@ -203,12 +210,46 @@ private func lanIPv4() -> String? {
     defer { h.server.stop() }
     let task = try await authenticated(h)
     defer { task.cancel() }
-    for paused in [true, false, true] {
+    for paused in [false, true, false] {
         try await task.send(.string(#"{"type":"setPaused","paused":\#(paused)}"#))
     }
     #expect(await h.controls.wait(timeout: 2) { !$0.isEmpty })
     try await Task.sleep(for: .seconds(Tuning.controlDebounce + 0.3))
-    #expect(h.controls.all == [.setPaused(true)])
+    #expect(h.controls.all == [.setPaused(false)])
+}
+
+@Test func controlDebounceIsPerKind() async throws {
+    let h = try await makeServer()
+    defer { h.server.stop() }
+    let task = try await authenticated(h)
+    defer { task.cancel() }
+    let messages = [
+        #"{"type":"setSettings","language":"en","display":"original"}"#,
+        #"{"type":"setPaused","paused":true}"#,
+        #"{"type":"setSettings","language":"ja","display":"original"}"#,
+        #"{"type":"setPaused","paused":false}"#,
+        #"{"type":"setSettings","language":"en","display":"translated"}"#,
+    ]
+    for m in messages { try await task.send(.string(m)) }
+    #expect(await h.controls.wait(timeout: 2) { $0.count >= 2 })
+    try await Task.sleep(for: .seconds(Tuning.controlDebounce + 0.3))
+    let received = h.controls.all
+    #expect(received.count == 2)
+    #expect(received.contains(.setSettings(language: .en, display: .translated)))
+    #expect(received.contains(.setPaused(false)))
+}
+
+@Test func emptyExpectedTokenRejectsEveryone() async throws {
+    let h = try await makeServer(token: "")
+    defer { h.server.stop() }
+    let task = connect(port: h.port)
+    defer { task.cancel() }
+    try await task.send(.string(helloText("")))
+    guard case .failed = await receive(task, timeout: Tuning.helloTimeout + 1) else {
+        Issue.record("空のトークンで認証が通る")
+        return
+    }
+    #expect(h.counts.all.isEmpty)
 }
 
 @Test func disconnectDecrementsCount() async throws {
