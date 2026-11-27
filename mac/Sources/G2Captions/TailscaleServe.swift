@@ -36,7 +36,7 @@ enum TailscaleServe {
 
     /// コマンドを実行して標準出力を返す。起動できないか0以外で終わったら nil を返す。
     /// パイプが詰まって子プロセスが終われなくならないように、終了を待つ前に出力を最後まで読む。
-    private static func run(_ arguments: [String]) async -> Data? {
+    static func run(_ arguments: [String]) async -> Data? {
         await Task.detached {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: arguments[0])

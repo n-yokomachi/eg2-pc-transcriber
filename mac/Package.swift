@@ -15,6 +15,7 @@ let package = Package(
         .testTarget(name: "CaptionsCoreTests", dependencies: ["CaptionsCore"]),
         .testTarget(name: "CaptionServerTests", dependencies: ["CaptionServer", "CaptionsCore"]),
         .testTarget(name: "CaptionsEnginesTests", dependencies: ["CaptionsEngines", "CaptionsCore"]),
+        .testTarget(name: "G2CaptionsTests", dependencies: ["G2Captions"]),
     ],
     swiftLanguageModes: [.v6]
 )

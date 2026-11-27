@@ -8,7 +8,6 @@ import Translation
 /// 設定画面。開いている間だけDockにアイコンを出す。
 struct SettingsView: View {
     static let windowID = "settings"
-    static let host = "wss://my-mac.tailXXXX.ts.net"
 
     @ObservedObject var controller: AppController
 
@@ -16,6 +15,8 @@ struct SettingsView: View {
     @State private var portText = ""
     @State private var portInvalid = false
     @State private var serveStatus: TailscaleServe.Status?
+    /// 外側の nil は確認中、内側の nil はTailscaleのホスト名を取得できなかったことを表す。
+    @State private var tailscaleHost: String??
     @State private var translationConfig: TranslationSession.Configuration?
 
     var body: some View {
@@ -44,9 +45,15 @@ struct SettingsView: View {
 
             Section("接続") {
                 LabeledContent("接続先") {
-                    HStack {
-                        Text(Self.host).textSelection(.enabled)
-                        copyButton(Self.host)
+                    switch tailscaleHost {
+                    case .some(.some(let host)):
+                        let url = "wss://\(host)"
+                        HStack {
+                            Text(url).textSelection(.enabled)
+                            copyButton(url)
+                        }
+                    case .some(.none): Text("Tailscaleのホスト名を取得できません")
+                    case .none: Text("確認中")
                     }
                 }
                 LabeledContent("トークン") {
@@ -130,6 +137,7 @@ struct SettingsView: View {
             serveStatus = await TailscaleServe.status(port: controller.settings.port)
         }
         .task { await controller.refreshTranslationStatus() }
+        .task { tailscaleHost = .some(await TailscaleHost.current()) }
         .onAppear {
             NSApp.setActivationPolicy(.regular)
             refreshApps()
