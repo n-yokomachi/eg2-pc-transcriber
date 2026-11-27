@@ -13,6 +13,7 @@ public struct CaptionComposer: Sendable {
     private var lastEmitTime: TimeInterval?
     private var lastEmitted: CaptionPayload?
     private var flushRequested = false
+    private var cleared = false
 
     public init() {}
 
@@ -23,6 +24,7 @@ public struct CaptionComposer: Sendable {
     public mutating func audioArrived(at time: TimeInterval) {
         lastAudio = time
         flushRequested = false
+        cleared = false
     }
 
     public mutating func setPartial(_ text: String) {
@@ -41,8 +43,8 @@ public struct CaptionComposer: Sendable {
         partial = ""
         lastAudio = nil
         lastEmitTime = nil
-        lastEmitted = nil
         flushRequested = false
+        cleared = false
     }
 
     public mutating func tick(now: TimeInterval) -> ComposerTick {
@@ -50,8 +52,11 @@ public struct CaptionComposer: Sendable {
         if let lastAudio {
             let silence = now - lastAudio
             if silence >= Tuning.silenceClearAfter {
-                finals = []
-                partial = ""
+                if !cleared {
+                    finals = []
+                    partial = ""
+                    cleared = true
+                }
             } else if silence >= Tuning.silenceCommitAfter, !partial.isEmpty, !flushRequested {
                 flushRequested = true
                 requestFlush = true
