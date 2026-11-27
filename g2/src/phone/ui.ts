@@ -26,7 +26,7 @@ export function mountPhoneUi(token: string, h: PhoneHandlers): PhoneUi {
     <div class="gc-root">
       <label class="gc-lbl" for="gc-token">トークン</label>
       <div class="gc-row">
-        <input id="gc-token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" />
+        <input id="gc-token" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" />
         <button id="gc-save" type="button">保存</button>
       </div>
       <p class="gc-status" id="gc-status"></p>
