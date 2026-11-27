@@ -23,9 +23,12 @@ public protocol TranscriptionSession: Sendable {
 /// 取り込んだ音声の1区切り。バッファは作った側が以後書き換えない前提で受け渡す。
 public struct AudioChunk: @unchecked Sendable {
     public let buffer: AVAudioPCMBuffer
+    /// 振幅が`Tuning.silencePeakThreshold`に届かない区切り。無音の判定に使う。
+    public let isSilent: Bool
 
-    public init(buffer: AVAudioPCMBuffer) {
+    public init(buffer: AVAudioPCMBuffer, isSilent: Bool = false) {
         self.buffer = buffer
+        self.isSilent = isSilent
     }
 }
 
@@ -133,7 +136,10 @@ public actor CaptionPipeline {
     public func audio(_ chunk: AudioChunk, at time: TimeInterval) {
         guard let session else { return }
         session.feed(chunk)
-        composer.audioArrived(at: time)
+        // 出力を開いたままのアプリは無音の間も0のバッファを送り続けるので、無音の区切りは音声として数えない。
+        if !chunk.isSilent {
+            composer.audioArrived(at: time)
+        }
     }
 
     public func tick(now: TimeInterval) async {

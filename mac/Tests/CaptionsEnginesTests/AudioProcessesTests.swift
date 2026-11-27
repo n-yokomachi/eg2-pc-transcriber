@@ -62,6 +62,28 @@ private let manual = ProcessInfo.processInfo.environment["G2C_MANUAL"] == "1"
         #expect(copied == nil)
     }
 
+    @Test func peakTakesLargestMagnitudeOverAllChannels() throws {
+        let format = try #require(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 2, interleaved: false))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 3))
+        buffer.frameLength = 3
+        let data = try #require(buffer.floatChannelData)
+        for (i, v) in [Float(0.1), 0.2, -0.05].enumerated() { data[0][i] = v }
+        for (i, v) in [Float(0), -0.7, 0.3].enumerated() { data[1][i] = v }
+        #expect(SystemAudioCapture.peak(of: buffer) == 0.7)
+    }
+
+    @Test func peakOfInterleavedZerosIsZero() throws {
+        let format = try #require(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 2, interleaved: true))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4))
+        buffer.frameLength = 4
+        let data = try #require(buffer.floatChannelData)
+        for i in 0..<8 { data[0][i] = 0 }
+        data[0][7] = -0.002
+        #expect(SystemAudioCapture.peak(of: buffer) == 0.002)
+        data[0][7] = 0
+        #expect(SystemAudioCapture.peak(of: buffer) == 0)
+    }
+
     @Test(.enabled(if: manual))
     func allAudioCapturesAfplay() async throws {
         let peak = try await peakWhilePlaying(target: .allAudio)

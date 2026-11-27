@@ -5,10 +5,12 @@ public enum Tuning {
     public static let emitInterval: TimeInterval = 0.4
     /// 途中の文を訳し直す最短の間隔（秒）
     public static let partialRetranslateInterval: TimeInterval = 0.8
-    /// 音声が届かないときに途中の文を確定扱いにするまでの時間（秒）
+    /// 音声が届かないか無音が続くときに途中の文を確定扱いにするまでの時間（秒）
     public static let silenceCommitAfter: TimeInterval = 2.0
-    /// 音声が届かないときに字幕を消すまでの時間（秒）
+    /// 音声が届かないか無音が続くときに字幕を消すまでの時間（秒）
     public static let silenceClearAfter: TimeInterval = 8.0
+    /// これより小さい振幅の音声の区切りを無音として扱う
+    public static let silencePeakThreshold: Float = 0.001
     /// スマホに送る確定した字幕の件数
     public static let finalsKept: Int = 4
     /// スマホに送る確定した字幕の合計の上限（文字数）

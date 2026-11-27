@@ -1,4 +1,5 @@
 import AVFAudio
+import Accelerate
 import AudioToolbox
 import CaptionsCore
 import CoreAudio
@@ -132,7 +133,8 @@ public final class SystemAudioCapture: @unchecked Sendable {
             AudioDeviceCreateIOProcIDWithBlock(&procID, aggregateID, nil) { _, input, _, _, _ in
                 let list = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
                 guard let buffer = Self.copyTap(from: list, format: format) else { return }
-                continuation.yield((AudioChunk(buffer: buffer), ProcessInfo.processInfo.systemUptime))
+                let isSilent = Self.peak(of: buffer) < Tuning.silencePeakThreshold
+                continuation.yield((AudioChunk(buffer: buffer, isSilent: isSilent), ProcessInfo.processInfo.systemUptime))
             })
         try check("start device", AudioDeviceStart(aggregateID, procID))
     }
@@ -169,6 +171,23 @@ public final class SystemAudioCapture: @unchecked Sendable {
         }
         buffer.frameLength = frames
         return buffer
+    }
+
+    /// 全チャンネルの振幅の絶対値の最大。Float32以外の形式は無音と見なさないように`.infinity`を返す。
+    static func peak(of buffer: AVAudioPCMBuffer) -> Float {
+        guard let data = buffer.floatChannelData else { return .infinity }
+        let format = buffer.format
+        let frames = vDSP_Length(buffer.frameLength)
+        let channels = Int(format.channelCount)
+        let planes = format.isInterleaved ? 1 : channels
+        let samplesPerPlane = format.isInterleaved ? frames * vDSP_Length(channels) : frames
+        var peak: Float = 0
+        for i in 0..<planes {
+            var planePeak: Float = 0
+            vDSP_maxmgv(data[i], 1, &planePeak, samplesPerPlane)
+            peak = max(peak, planePeak)
+        }
+        return peak
     }
 
     private func tearDown() {

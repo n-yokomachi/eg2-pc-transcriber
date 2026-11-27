@@ -127,9 +127,9 @@ private func settings(_ language: SourceLanguage, _ display: DisplayMode) -> App
         port: Tuning.defaultPort, token: "t", launchAtLogin: false)
 }
 
-private func makeChunk() -> AudioChunk {
+private func makeChunk(isSilent: Bool = false) -> AudioChunk {
     let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
-    return AudioChunk(buffer: AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 160)!)
+    return AudioChunk(buffer: AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 160)!, isSilent: isSilent)
 }
 
 @Test func japaneseIsNeverTranslated() async throws {
@@ -201,6 +201,25 @@ private func makeChunk() -> AudioChunk {
     let session = try #require(h.transcriber.sessions.first)
     #expect(session.feedCount == 1)
     #expect(session.flushCount == 1)
+}
+
+@Test func silentChunksCountAsSilence() async throws {
+    let h = Harness()
+    try await h.pipeline.start(settings: settings(.ja, .translated))
+    let gen = await h.pipeline.generation
+    await h.pipeline.audio(makeChunk(), at: 0)
+    await h.pipeline.handle(.partial("途中の文"), generation: gen)
+    await h.pipeline.tick(now: 0)
+    // 出力を開いたままのアプリは無音でも0のバッファを送り続ける
+    for i in 1...20 {
+        await h.pipeline.audio(makeChunk(isSilent: true), at: Double(i) * 0.4)
+    }
+    await h.pipeline.tick(now: 2.1)
+    let session = try #require(h.transcriber.sessions.first)
+    #expect(session.feedCount == 21)
+    #expect(session.flushCount == 1)
+    await h.pipeline.tick(now: 8.1)
+    #expect(h.emits.all.last == .empty)
 }
 
 @Test func finalsKeepArrivalOrder() async throws {
