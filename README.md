@@ -33,7 +33,26 @@ cd g2
 npm install
 npm run build
 npm run pack      # g2-captions.ehpk を作る
-evenhub upload
+```
+
+初回だけEven Hubにログインしてアプリを作ります。`login`はパスワードを聞くので、ターミナルで手で実行します。`create`では`--name`と`--tagline`が必須です。
+
+```sh
+npx evenhub login
+npx evenhub create g2-captions.ehpk --name "G2 Captions" --tagline "Macの音声をG2に字幕で出す"
+```
+
+2回目以降は`app.json`の`version`を上げてから`npm run build`と`npm run pack`をやり直し、新しい版をアップロードします。同じ版はアップロードできません。
+
+```sh
+npx evenhub upload g2-captions.ehpk -m "変更内容"
+```
+
+テスト配布するときは、版をbetaのチャンネルに出してテスターを招待します。
+
+```sh
+npx evenhub promote 0.1.0 --to beta
+npx evenhub testers add tester@example.com
 ```
 
 ## トークン
