@@ -65,8 +65,17 @@ final class AppController: ObservableObject {
     @Published private(set) var loginItemError: String?
     /// 英語から日本語への翻訳の言語データの有無。確認前は nil。
     @Published private(set) var translationStatus: LanguageAvailability.Status?
+    /// 翻訳の言語データを取得できなかったときの説明。
+    @Published private(set) var translationError: String?
+    /// 待ち受けに失敗している間の説明。作り直しに成功するまで消さない。
+    @Published private(set) var serverError: String?
 
     static let restartDelay: Duration = .seconds(2)
+    static let serverRetryDelay: Duration = .seconds(5)
+    /// 文字起こしが続けてこの回数止まったら、自動の始め直しをやめる。
+    static let maxConsecutiveRestarts = 5
+    /// 始めてからこの時間続いたら、続けて止まった回数を0に戻す。
+    static let stableRunDuration: Duration = .seconds(30)
 
     private let store = SettingsStore(defaults: .standard)
     private let snapshot: ServerSnapshot
@@ -88,15 +97,11 @@ final class AppController: ObservableObject {
         let activity: NSObjectProtocol
     }
 
-    /// 変わったら始め直す設定。
-    private struct RunKey: Equatable {
-        let language: SourceLanguage
-        let display: DisplayMode
-        let captureTarget: CaptureTarget
-    }
-
     private var run: Run?
     private var runCounter = 0
+    private var serverCounter = 0
+    /// 文字起こしが続けて自分から止まった回数。
+    private var consecutiveSessionEnds = 0
 
     init() {
         let loaded = store.load()
@@ -116,6 +121,7 @@ final class AppController: ObservableObject {
     // MARK: - メニューと設定画面からの操作
 
     var statusLine: String {
+        if let serverError { return "エラー: \(serverError)" }
         if let lastError { return "エラー: \(lastError)" }
         if running { return "字幕を作成中" }
         if policy.paused { return "一時停止中" }
@@ -124,6 +130,7 @@ final class AppController: ObservableObject {
 
     func toggleManualStop() {
         lastError = nil
+        consecutiveSessionEnds = 0
         policy.manualStop.toggle()
         log.info("manual stop \(self.policy.manualStop, privacy: .public)")
         policyChanged()
@@ -173,6 +180,12 @@ final class AppController: ObservableObject {
 
     func refreshTranslationStatus() async {
         translationStatus = await TranslationReadiness.status(source: .en)
+    }
+
+    /// 言語データの取得の結果を受け取る。失敗していれば説明を出す。
+    func translationPrepared(error: String?) async {
+        translationError = error.map { "言語データを取得できませんでした（\($0)）" }
+        await refreshTranslationStatus()
     }
 
     func refreshLoginItem() {
@@ -228,7 +241,10 @@ final class AppController: ObservableObject {
 
     // MARK: - サーバー
 
-    private func startServer() async {
+    /// サーバーを作り直して待ち受ける。失敗したら`serverRetryDelay`後に1回だけやり直す。
+    private func startServer(isRetry: Bool = false) async {
+        serverCounter += 1
+        let attempt = serverCounter
         if let old = server {
             old.stop()
             server = nil
@@ -255,11 +271,20 @@ final class AppController: ObservableObject {
         holder.server = new
         do {
             try await new.start()
-            if lastError?.hasPrefix("ポート") == true { lastError = nil }
+            guard server === new else { return }
+            serverError = nil
         } catch {
             guard server === new else { return }
             log.error("server could not start")
-            lastError = "ポート\(settings.port)で待ち受けられません"
+            serverError = "ポート\(settings.port)で待ち受けられません"
+            guard !isRetry else { return }
+            Task { [weak self] in
+                try? await Task.sleep(for: Self.serverRetryDelay)
+                // 間にポートが変わって作り直していれば、そちらに任せる。
+                guard let self, self.serverCounter == attempt else { return }
+                self.log.info("retrying server")
+                await self.startServer(isRetry: true)
+            }
         }
     }
 
@@ -282,12 +307,14 @@ final class AppController: ObservableObject {
     /// 望む状態と今の状態を比べ、必要なら止めるか始める。前の処理が終わってから実行する。
     private func reconcile() {
         enqueue { controller in
-            let key = controller.currentKey
-            if let run = controller.run, !controller.policy.shouldRun || run.key != key {
-                await controller.stopRunning()
-            }
-            if controller.policy.shouldRun, controller.run == nil {
-                await controller.startRunning()
+            let actions = RunDecision.next(
+                running: controller.run?.key, desired: RunKey(controller.settings),
+                shouldRun: controller.policy.shouldRun)
+            for action in actions {
+                switch action {
+                case .stop: await controller.stopRunning()
+                case .start: await controller.startRunning()
+                }
             }
         }
     }
@@ -301,14 +328,10 @@ final class AppController: ObservableObject {
         }
     }
 
-    private var currentKey: RunKey {
-        RunKey(language: settings.language, display: settings.display, captureTarget: settings.captureTarget)
-    }
-
     private func startRunning() async {
         runCounter += 1
         let id = runCounter
-        let key = currentKey
+        let key = RunKey(settings)
         let settings = self.settings
         let capture = SystemAudioCapture(target: settings.captureTarget)
         let pipeline = CaptionPipeline(
@@ -359,6 +382,11 @@ final class AppController: ObservableObject {
         running = true
         log.info("running")
         publishState()
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.stableRunDuration)
+            guard let self, self.run?.id == id else { return }
+            self.consecutiveSessionEnds = 0
+        }
     }
 
     private func stopRunning() async {
@@ -375,12 +403,19 @@ final class AppController: ObservableObject {
     }
 
     /// 文字起こしが自分から終わったら止め、まだ動かすべきなら少し待って1回だけ始め直す。
+    /// 続けて`maxConsecutiveRestarts`回止まったら始め直さず、`lastError`を残す。
     private func sessionEnded(_ error: Error?, runID: Int) {
         guard run?.id == runID else { return }
+        consecutiveSessionEnds += 1
         lastError = error.map { "文字起こしが止まりました（\(Self.describe($0))）" } ?? "文字起こしが止まりました"
         enqueue { controller in
             guard controller.run?.id == runID else { return }
             await controller.stopRunning()
+        }
+        guard consecutiveSessionEnds < Self.maxConsecutiveRestarts else {
+            lastError = "文字起こしが続けて止まったので始め直しをやめました"
+            log.error("session ended \(self.consecutiveSessionEnds, privacy: .public) times in a row; not restarting")
+            return
         }
         Task { [weak self] in
             try? await Task.sleep(for: Self.restartDelay)

@@ -18,3 +18,26 @@ import Testing
     p.manualStop = true
     #expect(!p.shouldRun)
 }
+
+private let jaKey = RunKey(language: .ja, display: .translated, captureTarget: .allAudio)
+private let enKey = RunKey(language: .en, display: .translated, captureTarget: .allAudio)
+
+@Test func startsWhenNotRunningAndShouldRun() {
+    #expect(RunDecision.next(running: nil, desired: jaKey, shouldRun: true) == [.start])
+}
+
+@Test func keepsRunningWithSameKey() {
+    #expect(RunDecision.next(running: jaKey, desired: jaKey, shouldRun: true) == [])
+}
+
+@Test func restartsWhenKeyChanges() {
+    #expect(RunDecision.next(running: jaKey, desired: enKey, shouldRun: true) == [.stop, .start])
+}
+
+@Test func stopsWhenShouldNotRun() {
+    #expect(RunDecision.next(running: jaKey, desired: jaKey, shouldRun: false) == [.stop])
+}
+
+@Test func staysStoppedWhenShouldNotRun() {
+    #expect(RunDecision.next(running: nil, desired: jaKey, shouldRun: false) == [])
+}

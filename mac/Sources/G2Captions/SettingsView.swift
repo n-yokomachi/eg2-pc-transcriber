@@ -15,7 +15,7 @@ struct SettingsView: View {
     @State private var apps: [AppEntry] = []
     @State private var portText = ""
     @State private var portInvalid = false
-    @State private var serveConfigured: Bool?
+    @State private var serveStatus: TailscaleServe.Status?
     @State private var translationConfig: TranslationSession.Configuration?
 
     var body: some View {
@@ -71,13 +71,14 @@ struct SettingsView: View {
                     }
                 }
                 LabeledContent("tailscale serve") {
-                    switch serveConfigured {
-                    case .some(true): Text("設定済み")
-                    case .some(false): Text("未設定")
+                    switch serveStatus {
+                    case .configured: Text("設定済み")
+                    case .notConfigured: Text("未設定")
+                    case .unknown: Text("確認できない")
                     case .none: Text("確認中")
                     }
                 }
-                if serveConfigured == false {
+                if serveStatus == .notConfigured || serveStatus == .unknown {
                     let command = TailscaleServe.command(port: controller.settings.port)
                     HStack {
                         Text(command)
@@ -96,6 +97,9 @@ struct SettingsView: View {
                             Button("ダウンロード", action: requestDownload)
                         }
                     }
+                }
+                if let error = controller.translationError {
+                    Text(error).foregroundStyle(.red)
                 }
             }
 
@@ -116,14 +120,14 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .frame(width: 560)
-        .translationTask(translationConfig, action: Self.prepareTranslation { [controller] in
-            await controller.refreshTranslationStatus()
+        .translationTask(translationConfig, action: Self.prepareTranslation { [controller] error in
+            await controller.translationPrepared(error: error)
         })
         .task(id: controller.settings.port) {
             portText = String(controller.settings.port)
             portInvalid = false
-            serveConfigured = nil
-            serveConfigured = await TailscaleServe.status(port: controller.settings.port)
+            serveStatus = nil
+            serveStatus = await TailscaleServe.status(port: controller.settings.port)
         }
         .task { await controller.refreshTranslationStatus() }
         .onAppear {
@@ -198,11 +202,15 @@ struct SettingsView: View {
 
     /// `TranslationSession`は`Sendable`でないので、メインアクターの外で作ったクロージャーの中だけで使う。
     nonisolated private static func prepareTranslation(
-        then done: @escaping @Sendable () async -> Void
+        then done: @escaping @Sendable (String?) async -> Void
     ) -> (TranslationSession) async -> Void {
         { session in
-            try? await session.prepareTranslation()
-            await done()
+            do {
+                try await session.prepareTranslation()
+                await done(nil)
+            } catch {
+                await done(error.localizedDescription)
+            }
         }
     }
 

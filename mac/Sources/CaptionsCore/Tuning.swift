@@ -24,5 +24,5 @@ public enum Tuning {
     /// 受け取るメッセージの大きさの上限（バイト）
     public static let maxMessageBytes: Int = 4096
     /// 待ち受けのポート
-    public static let defaultPort: UInt16 = 8765
+    public static let defaultPort: UInt16 = 8790
 }

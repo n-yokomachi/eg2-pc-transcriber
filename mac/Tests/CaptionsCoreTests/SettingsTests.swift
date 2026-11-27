@@ -8,7 +8,7 @@ import Testing
     #expect(s.language == .ja)
     #expect(s.display == .translated)
     #expect(s.captureTarget == .allAudio)
-    #expect(s.port == 8765)
+    #expect(s.port == 8790)
     #expect(s.launchAtLogin == false)
     #expect(s.token.count >= 32)
 }
@@ -47,5 +47,5 @@ import Testing
     #expect(SourceLanguage.ja.locale.identifier == "ja_JP")
     #expect(SourceLanguage.en.locale.identifier == "en_US")
     #expect(Tuning.maxPendingConnections == 4)
-    #expect(Tuning.defaultPort == 8765)
+    #expect(Tuning.defaultPort == 8790)
 }
