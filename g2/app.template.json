@@ -11,8 +11,8 @@
       "name": "network",
       "desc": "Receive captions from your Mac over Tailscale.",
       "whitelist": [
-        "https://my-mac.tailXXXX.ts.net",
-        "wss://my-mac.tailXXXX.ts.net"
+        "https://__MAC_HOST__",
+        "wss://__MAC_HOST__"
       ]
     }
   ],

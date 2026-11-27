@@ -5,7 +5,8 @@ import { INITIAL_LINK, linkOnState, linkOnStatus, type Link } from './phone/link
 import { mountPhoneUi, type Status } from './phone/ui'
 import { setPausedMsg, setSettingsMsg, type CaptionMsg, type StateMsg } from './protocol'
 
-const WS_URL = 'wss://my-mac.tailXXXX.ts.net'
+// 接続先は g2/.env.local の VITE_MAC_HOST。vite.config.ts が未設定のビルドを止める
+const WS_URL = `wss://${import.meta.env.VITE_MAC_HOST}`
 const TOKEN_KEY = 'g2captions.token.v1'
 const EMPTY_CAPTION: CaptionMsg = { type: 'caption', final: [], partial: '' }
 // 起動直後に誤って届く終了イベントを無視する時間（ほかの G2 アプリでの実測）

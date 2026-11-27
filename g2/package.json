@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "pack": "evenhub pack app.json dist -o g2-captions.ehpk",
+    "pack": "node scripts/gen-app-json.mjs && evenhub pack app.json dist -o g2-captions.ehpk",
     "simulate": "evenhub-simulator http://localhost:5173",
     "test": "vitest run"
   },

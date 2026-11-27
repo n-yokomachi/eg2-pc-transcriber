@@ -4,3 +4,9 @@ mac/build/
 node_modules/
 dist/
 *.ehpk
+
+# 開発用のトークンなど、手元だけの設定
+.env*.local
+
+# g2/app.template.json と g2/.env.local から npm run pack で作る
+g2/app.json
