@@ -1,4 +1,16 @@
-# G2 Captions
+<div align="center">
+
+<h1>G2 Captions</h1>
+<p>Live captions of your Mac's audio on Even Realities G2.</p>
+  <p>
+    <img src="https://img.shields.io/badge/macOS-26-000000" alt="macOS 26">
+    <img src="https://img.shields.io/badge/Swift-6.2-f05138" alt="Swift 6.2">
+    <img src="https://img.shields.io/badge/TypeScript-5.7-3178c6" alt="TypeScript 5.7">
+    <img src="https://img.shields.io/badge/Even%20Hub%20SDK-0.0.16-4a4a4a" alt="Even Hub SDK 0.0.16">
+    <img src="https://img.shields.io/badge/Tailscale-serve-242424" alt="Tailscale serve">
+  </p>
+
+</div>
 
 English | [日本語](README.ja.md)
 
